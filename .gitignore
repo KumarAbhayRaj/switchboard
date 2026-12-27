@@ -5,3 +5,5 @@ PROJECT_NOTES.md
 # Secrets, if any ever appear
 .env
 *.env
+# Private copies of this PC's settings
+my-settings/
