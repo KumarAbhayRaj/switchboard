@@ -1,0 +1,7 @@
+# Private notes about this PC
+PROJECT_NOTES.md
+# Built file goes to GitHub Releases
+*.exe
+# Secrets, if any ever appear
+.env
+*.env
