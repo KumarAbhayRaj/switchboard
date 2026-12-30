@@ -714,7 +714,7 @@ namespace Switchboard
                         list.Add(new ScreenMode(order[i].Name + " + " + order[j].Name, order[i].Id, order[j].Id));
             // All screens at once, the first monitor as the main screen.
             if (order.Count >= 3)
-                list.Add(new ScreenMode(order.Count == 3 ? string.Join(" + ", order.Select(s => s.Name)) : "All " + order.Count + " screens",
+                list.Add(new ScreenMode("Extend to all",
                                         order.Select(s => s.Id).ToArray()));
             return list;
         }
