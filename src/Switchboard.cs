@@ -331,9 +331,34 @@ namespace Switchboard
             return d;
         }
 
-        // The screen's full resolution (largest it offers) at the highest refresh rate offered for it.
+        // The screen's full resolution (largest it offers) at the highest refresh rate offered for it,
+        // or at most maxHz when the user set a limit (0 = no limit). If nothing fits the limit, the limit is ignored.
         // Keeps the screen's current direction: a rotated (portrait) screen only gets portrait modes.
-        static bool BestMode(string gdi, out Native.DEVMODE bestMode)
+        static bool BestMode(string gdi, out Native.DEVMODE bestMode, int maxHz = 0)
+        {
+            if (maxHz > 0 && BestModeUnder(gdi, maxHz, out bestMode)) return true;
+            return BestModeUnder(gdi, 0, out bestMode);
+        }
+
+        // Refresh rates the screen offers at its full resolution, highest first. Empty if the screen is off.
+        public static List<int> RefreshRates(string gdi)
+        {
+            Native.DEVMODE best;
+            var list = new List<int>();
+            if (gdi == null || !BestModeUnder(gdi, 0, out best)) return list;
+            for (int i = 0; ; i++)
+            {
+                var m = NewDevMode();
+                if (!Native.EnumDisplaySettings(gdi, i, ref m)) break;
+                if (m.dmPelsWidth == best.dmPelsWidth && m.dmPelsHeight == best.dmPelsHeight && m.dmDisplayFrequency > 1 && !list.Contains(m.dmDisplayFrequency))
+                    list.Add(m.dmDisplayFrequency);
+            }
+            list.Sort();
+            list.Reverse();
+            return list;
+        }
+
+        static bool BestModeUnder(string gdi, int maxHz, out Native.DEVMODE bestMode)
         {
             bestMode = NewDevMode();
             var cur = NewDevMode();
@@ -345,6 +370,7 @@ namespace Switchboard
                 var m = NewDevMode();
                 if (!Native.EnumDisplaySettings(gdi, i, ref m)) break;
                 if ((m.dmPelsHeight > m.dmPelsWidth) != portrait) continue;
+                if (maxHz > 0 && m.dmDisplayFrequency > maxHz) continue;
                 long area = (long)m.dmPelsWidth * m.dmPelsHeight;
                 long bestArea = (long)bestMode.dmPelsWidth * bestMode.dmPelsHeight;
                 if (!found || area > bestArea || (area == bestArea && m.dmDisplayFrequency > bestMode.dmDisplayFrequency))
@@ -378,7 +404,8 @@ namespace Switchboard
                 bool cooling = lastFix.TryGetValue(m.GdiName, out last) && (DateTime.Now - last).TotalSeconds < 30;
                 string label = m.Name;
                 Native.DEVMODE best;
-                if (!BestMode(m.GdiName, out best)) { lines.Add(label + ": could not read its modes."); continue; }
+                var saved = ScreenStore.Get(m.Id);
+                if (!BestMode(m.GdiName, out best, saved != null ? saved.MaxHz : 0)) { lines.Add(label + ": could not read its modes."); continue; }
                 string mode = best.dmPelsWidth + " × " + best.dmPelsHeight + "  ·  " + best.dmDisplayFrequency + " Hz";
 
                 var cur = NewDevMode();
@@ -638,7 +665,7 @@ namespace Switchboard
     // Kept in %LOCALAPPDATA%\Switchboard\screens.txt, one tab-separated line each.
     static class ScreenStore
     {
-        public class Screen { public string Id, Name, Friendly; public bool Laptop, Portrait; }
+        public class Screen { public string Id, Name, Friendly; public bool Laptop, Portrait; public int MaxHz; }
 
         static readonly string FilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Switchboard\screens.txt");
         static List<Screen> screens;
@@ -654,7 +681,11 @@ namespace Switchboard
             {
                 var f = line.Split('\t');
                 if (f[0] == "screen" && f.Length >= 6 && f[2].Trim().Length > 0)
-                    screens.Add(new Screen { Id = f[1], Name = f[2].Trim(), Laptop = f[3] == "1", Portrait = f[4] == "1", Friendly = f[5] });
+                {
+                    int hz = 0;
+                    if (f.Length >= 7) int.TryParse(f[6], out hz);
+                    screens.Add(new Screen { Id = f[1], Name = f[2].Trim(), Laptop = f[3] == "1", Portrait = f[4] == "1", Friendly = f[5], MaxHz = hz });
+                }
                 else if (f[0] == "hide" && f.Length >= 2)
                     hidden.Add(f[1]);
             }
@@ -662,7 +693,7 @@ namespace Switchboard
 
         static void Save()
         {
-            var lines = screens.Select(s => "screen\t" + s.Id + "\t" + s.Name + "\t" + (s.Laptop ? "1" : "0") + "\t" + (s.Portrait ? "1" : "0") + "\t" + s.Friendly)
+            var lines = screens.Select(s => "screen\t" + s.Id + "\t" + s.Name + "\t" + (s.Laptop ? "1" : "0") + "\t" + (s.Portrait ? "1" : "0") + "\t" + s.Friendly + "\t" + s.MaxHz)
                                .Concat(hidden.Select(h => "hide\t" + h));
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
             File.WriteAllLines(FilePath, lines.ToArray());
@@ -723,9 +754,14 @@ namespace Switchboard
         public static bool IsHidden(string key) { Load(); return hidden.Contains(key); }
 
         // Saves new names (an empty name forgets that screen) and the hidden buttons.
-        public static void Update(Dictionary<string, string> names, IEnumerable<string> hide)
+        public static void Update(Dictionary<string, string> names, Dictionary<string, int> maxHz, IEnumerable<string> hide)
         {
             Load();
+            foreach (var kv in maxHz)
+            {
+                var s = Get(kv.Key);
+                if (s != null) s.MaxHz = Math.Max(0, kv.Value);
+            }
             foreach (var kv in names)
             {
                 var s = Get(kv.Key);
@@ -2496,13 +2532,15 @@ namespace Switchboard
     class ScreenSettingsDialog : ToolDialog
     {
         readonly Dictionary<string, TextBox> names = new Dictionary<string, TextBox>();
+        readonly Dictionary<string, ComboBox> limits = new Dictionary<string, ComboBox>();
         readonly Dictionary<string, Row> buttons = new Dictionary<string, Row>();
 
         public ScreenSettingsDialog() : base("Screens")
         {
             int w = S(420), y = S(14);
-            AddNote("Names shown in Switchboard.\nClear a name to forget that screen.", y, S(46));
+            AddNote("Name and highest refresh rate for each screen.\nClear a name to forget that screen.", y, S(46));
             y += S(54);
+            var connected = Displays.List();
             foreach (var s in ScreenStore.Known)
             {
                 var from = new Label();
@@ -2518,9 +2556,26 @@ namespace Switchboard
                 box.ForeColor = Ui.Text;
                 box.BorderStyle = BorderStyle.FixedSingle;
                 box.Font = Ui.TextFont;
-                box.SetBounds(S(176), y, w - S(196), S(30));
+                box.SetBounds(S(176), y, w - S(310), S(30));
                 Controls.Add(box);
                 names[s.Id] = box;
+
+                // "Highest" = no limit. The list shows the rates the screen offers when it is on.
+                var hz = new ComboBox();
+                hz.DropDownStyle = ComboBoxStyle.DropDownList;
+                hz.FlatStyle = FlatStyle.Flat;
+                hz.BackColor = Ui.Hover;
+                hz.ForeColor = Ui.Text;
+                hz.Font = Ui.TextFont;
+                hz.Items.Add("Highest");
+                var on = connected.FirstOrDefault(m => m.Id == s.Id && m.Active);
+                var rates = on != null ? Displays.RefreshRates(on.GdiName) : new List<int>();
+                if (s.MaxHz > 0 && !rates.Contains(s.MaxHz)) rates.Add(s.MaxHz);
+                foreach (int r in rates.OrderByDescending(r => r)) hz.Items.Add(r + " Hz");
+                hz.SelectedItem = s.MaxHz > 0 ? (object)(s.MaxHz + " Hz") : "Highest";
+                hz.SetBounds(w - S(126), y, S(106), S(30));
+                Controls.Add(hz);
+                limits[s.Id] = hz;
                 y += S(40);
             }
             y += S(6);
@@ -2534,6 +2589,11 @@ namespace Switchboard
             AddButton("Save", Ui.CheckGlyph, y + S(8), delegate
             {
                 ScreenStore.Update(names.ToDictionary(kv => kv.Key, kv => kv.Value.Text),
+                                   limits.ToDictionary(kv => kv.Key, kv =>
+                                   {
+                                       int v;
+                                       return int.TryParse(((string)kv.Value.SelectedItem ?? "").Replace(" Hz", ""), out v) ? v : 0;
+                                   }),
                                    buttons.Where(kv => !kv.Value.Selected).Select(kv => kv.Key));
                 DialogResult = DialogResult.OK;
                 Close();
