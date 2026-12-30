@@ -10,7 +10,7 @@ A small Windows app for people with more than one screen and more than one pair 
 
 **Displays**
 - Shows your screens with their own wallpapers, placed the way Windows has them.
-- One-click buttons for each screen alone and each pair of screens. The first screen in a pair becomes the main screen.
+- One-click buttons for each screen alone, each pair and all screens at once. The first screen in the button becomes the main screen.
 - Every screen that is on is kept at its full resolution and its highest refresh rate. A 165 Hz monitor that Windows quietly dropped to 60 Hz gets fixed.
 - After a switch you get 15 seconds to press Keep. If you don't, it goes back. You can never get stuck on a black screen.
 - Right-click anywhere in Displays to rename your screens or hide buttons you never use.

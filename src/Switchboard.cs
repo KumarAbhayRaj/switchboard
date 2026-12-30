@@ -701,7 +701,7 @@ namespace Switchboard
             if (changed) Save();
         }
 
-        // Every useful button: each screen alone, then each pair. In a pair a monitor comes before the laptop,
+        // Every useful button: each screen alone, then each pair, then all of them. In a pair a monitor comes before the laptop,
         // so the monitor is the main screen. With more than 4 screens only the single buttons are made.
         public static List<ScreenMode> AllModes()
         {
@@ -712,6 +712,10 @@ namespace Switchboard
                 for (int i = 0; i < order.Count; i++)
                     for (int j = i + 1; j < order.Count; j++)
                         list.Add(new ScreenMode(order[i].Name + " + " + order[j].Name, order[i].Id, order[j].Id));
+            // All screens at once, the first monitor as the main screen.
+            if (order.Count >= 3)
+                list.Add(new ScreenMode(order.Count == 3 ? string.Join(" + ", order.Select(s => s.Name)) : "All " + order.Count + " screens",
+                                        order.Select(s => s.Id).ToArray()));
             return list;
         }
 
@@ -913,12 +917,14 @@ namespace Switchboard
             }
 
             Color ink = selected ? Ui.Green : Ui.Text;
-            float slot = Ui.S(24), gap = Ui.S(3);
+            // Three icons are drawn smaller so they fit the same space as one or two.
+            bool three = Glyphs.Length >= 3;
+            float slot = three ? Ui.S(17) : Ui.S(24), gap = three ? Ui.S(2) : Ui.S(3);
             float total = Glyphs.Length * slot + (Glyphs.Length - 1) * gap;
             float x = Ui.S(12) + (Ui.S(54) - total) / 2;
             foreach (var glyph in Glyphs)
             {
-                Ui.DrawIcon(g, glyph, new RectangleF(x, 0, slot, Height), ink, Ui.S(19));
+                Ui.DrawIcon(g, glyph, new RectangleF(x, 0, slot, Height), ink, three ? Ui.S(15) : Ui.S(19));
                 x += slot + gap;
             }
 
