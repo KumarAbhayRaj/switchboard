@@ -792,7 +792,31 @@ namespace Switchboard
         public static readonly Color BezelEdge = Color.FromArgb(70, 70, 70);
 
         // Segoe Fluent Icons ships with Windows 11; Segoe MDL2 Assets (Windows 10) has the same codes.
-        public static readonly string IconFamily = PickFont("Segoe Fluent Icons", "Segoe MDL2 Assets");
+        // Fonts are loaded straight from their files. Asking Windows for a font by name makes it read every
+        // installed font first, which takes most of a second on a PC with a big font library.
+        static readonly PrivateFontCollection fontFiles = new PrivateFontCollection();
+        static FontFamily Family(string name, params string[] files)
+        {
+            string dir = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+            foreach (var file in files)
+            {
+                string path = Path.Combine(dir, file);
+                if (!File.Exists(path)) continue;
+                try
+                {
+                    int before = fontFiles.Families.Length;
+                    fontFiles.AddFontFile(path);
+                    var fam = fontFiles.Families.FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                    if (fam != null) return fam;
+                    if (fontFiles.Families.Length > before) return fontFiles.Families.Last();
+                }
+                catch { }
+            }
+            return new FontFamily(name); // slow path, only if the file is missing
+        }
+        static readonly FontFamily Regular = Family("Segoe UI", "segoeui.ttf");
+        static readonly FontFamily Semibold = Family("Segoe UI Semibold", "seguisb.ttf");
+        public static readonly FontFamily IconFamily = Family("Segoe Fluent Icons", "SegoeIcons.ttf", "segmdl2.ttf");
         public const string MonitorGlyph = "\uE7F4", LaptopGlyph = "\uE7F8", HeadphoneGlyph = "\uE7F6", MicGlyph = "\uE720",
             SpeakerGlyph = "\uE7F5", VolumeGlyph = "\uE767", MuteGlyph = "\uE74F", BroomGlyph = "\uEA99",
             DownloadGlyph = "\uE896", ChevronGlyph = "\uE76C", CheckGlyph = "\uE73E", GameGlyph = "\uE7FC", WifiGlyph = "\uE701";
@@ -801,23 +825,14 @@ namespace Switchboard
         // Everything is drawn this much bigger than Windows' normal size.
         public const float Zoom = 1.15f;
 
-        public static readonly Font TextFont = new Font("Segoe UI", 10.5f * Zoom);
-        public static readonly Font SmallFont = new Font("Segoe UI", 9.5f * Zoom);
-        public static readonly Font TinyFont = new Font("Segoe UI Semibold", 6.5f * Zoom);
-        public static readonly Font HeadFont = new Font("Segoe UI Semibold", 13f * Zoom);
-        public static readonly Font ButtonFont = new Font("Segoe UI Semibold", 11.5f * Zoom);
+        public static readonly Font TextFont = new Font(Regular, 10.5f * Zoom);
+        public static readonly Font SmallFont = new Font(Regular, 9.5f * Zoom);
+        public static readonly Font TinyFont = new Font(Semibold, 6.5f * Zoom);
+        public static readonly Font HeadFont = new Font(Semibold, 13f * Zoom);
+        public static readonly Font ButtonFont = new Font(Semibold, 11.5f * Zoom);
 
         public static float Scale = Zoom;
         public static int S(float v) { return (int)Math.Round(v * Scale); }
-
-        static string PickFont(params string[] names)
-        {
-            foreach (var n in names)
-            {
-                try { using (new FontFamily(n)) return n; } catch (ArgumentException) { }
-            }
-            return "Segoe UI Symbol";
-        }
 
         public static GraphicsPath Round(RectangleF r, float radius)
         {
@@ -2987,15 +3002,6 @@ namespace Switchboard
                 info.Text = "Switching to " + mode.Text + "...";
                 info.Refresh();
                 Displays.Apply(mode.Screens, mode.Primary);
-
-                // Let Windows settle so the confirm box lands on the new main screen.
-                Thread.Sleep(1200);
-                Application.DoEvents();
-                if (!KeepDialog.Ask(this, mode.Text))
-                {
-                    Displays.Restore(before);
-                    info.Text = "Went back to the old setup.";
-                }
             }
             catch (Exception ex)
             {
@@ -3039,96 +3045,27 @@ namespace Switchboard
         }
     }
 
-    // "Keep this setup?" box that goes back by itself after 15 seconds, like Windows does.
-    class KeepDialog : Form
-    {
-        int secondsLeft = 15;
-        readonly Label info;
-        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-
-        KeepDialog(string modeText)
-        {
-            Func<int, int> S = v => Ui.S(v);
-            Text = "Keep this setup?";
-            Font = Ui.TextFont;
-            BackColor = Ui.Back;
-            ForeColor = Ui.Text;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            ShowInTaskbar = false;
-            TopMost = true;
-            StartPosition = FormStartPosition.Manual;
-            ClientSize = new Size(S(320), S(124));
-
-            info = new Label();
-            info.SetBounds(S(16), S(14), S(288), S(46));
-            Controls.Add(info);
-
-            var keep = MakeButton("Keep", Ui.Green, Ui.Back);
-            keep.SetBounds(S(16), S(72), S(138), S(36));
-            keep.DialogResult = DialogResult.OK;
-            Controls.Add(keep);
-
-            var back = MakeButton("Go back", Ui.Panel, Ui.Text);
-            back.SetBounds(S(166), S(72), S(138), S(36));
-            back.DialogResult = DialogResult.Cancel;
-            Controls.Add(back);
-
-            AcceptButton = keep;
-            CancelButton = back;
-            UpdateText(modeText);
-            timer.Interval = 1000;
-            timer.Tick += delegate
-            {
-                secondsLeft--;
-                if (secondsLeft <= 0) { timer.Stop(); DialogResult = DialogResult.Cancel; }
-                else UpdateText(modeText);
-            };
-        }
-
-        static Button MakeButton(string text, Color back, Color fore)
-        {
-            var b = new Button();
-            b.Text = text;
-            b.FlatStyle = FlatStyle.Flat;
-            b.BackColor = back;
-            b.ForeColor = fore;
-            b.FlatAppearance.BorderColor = Ui.PanelEdge;
-            b.Cursor = Cursors.Hand;
-            return b;
-        }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            int dark = 1;
-            Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);
-        }
-
-        void UpdateText(string modeText)
-        {
-            info.Text = modeText + " is on.\nGoing back in " + secondsLeft + " seconds.";
-        }
-
-        public static bool Ask(Form owner, string modeText)
-        {
-            using (var d = new KeepDialog(modeText))
-            {
-                Rectangle area = Screen.PrimaryScreen.WorkingArea;
-                d.Location = new Point(area.Left + (area.Width - d.Width) / 2, area.Top + (area.Height - d.Height) / 2);
-                d.timer.Start();
-                return d.ShowDialog(owner) == DialogResult.OK;
-            }
-        }
-    }
-
     static class Program
     {
+        // Windows Forms builds its default font by name, which makes Windows read every installed font first
+        // (most of a second on a PC with a big font library). Hand it the app's own font, loaded from file.
+        // Kept in its own method so the fonts are only made after SetProcessDPIAware, or the window loses its scaling.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void UseFastDefaultFont()
+        {
+            try
+            {
+                var field = typeof(Control).GetField("defaultFont", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                if (field != null) field.SetValue(null, Ui.TextFont);
+            }
+            catch { }
+        }
+
         [STAThread]
         static void Main(string[] args)
         {
             Native.SetProcessDPIAware();
+            UseFastDefaultFont();
             if (args.Length == 1 && args[0] == "--watch")
             {
                 GameMode.Watch();
